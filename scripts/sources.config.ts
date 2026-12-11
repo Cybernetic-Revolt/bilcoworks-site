@@ -134,5 +134,6 @@ export const sources: Source[] = [
 // Rate limiting configuration
 export const RATE_LIMIT = {
   concurrency: 1,
-  delayMs: 2000, // 2 second delay between requests
+  delayMs: 2000, // 2 second delay between sources
+  searchDelayMs: 1000, // delay between searches within an API source
 }
