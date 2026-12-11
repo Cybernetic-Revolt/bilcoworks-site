@@ -18,6 +18,7 @@ import {
   BOOSTS,
   RATE_LIMIT,
 } from './sources.config'
+import { postingKey } from './posting-key'
 
 const prisma = new PrismaClient()
 const parser = new Parser()
@@ -43,15 +44,6 @@ async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response
     await sleep(RETRY_DELAYS_MS[attempt])
   }
 }
-
-// Job boards re-issue the same posting under a new URL: Jooble changes the tracking
-// query string, and sometimes the job id, every day. With (source, url) as the only
-// identity, one posting came back as a fresh "new" row daily, and a posting Billy had
-// dismissed reappeared. Source + title + employer identifies a posting as well. With
-// no employer a title alone ("Payroll Processor") is too generic to merge on: null.
-const normalize = (text?: string | null) => (text ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
-const postingKey = (title: string, buyer?: string | null) =>
-  normalize(buyer) ? `${normalize(title)}|${normalize(buyer)}` : null
 
 // Error messages end up in SourceRun.errors, shown on /ops, and in the cron log. Node
 // can quote the request URL in them ("Failed to parse URL from ...app_key=..."), and the
@@ -401,13 +393,13 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
 
   const known = await prisma.opportunity.findMany({
     where: { source: source.name },
-    select: { id: true, title: true, buyer: true, status: true },
+    select: { id: true, title: true, buyer: true, url: true, status: true },
   })
   // Where duplicates already exist, attach to the row Billy acted on, so his status sticks
   const idByKey = new Map<string, string>()
   const actedOn = new Set<string>()
   for (const o of known) {
-    const key = postingKey(o.title, o.buyer)
+    const key = postingKey(o.title, o.buyer, o.url)
     if (!key || actedOn.has(key)) continue
     idByKey.set(key, o.id)
     if (o.status !== 'new') actedOn.add(key)
@@ -427,21 +419,27 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
 
     const title = raw.title.slice(0, 500) // Truncate long titles
     const buyer = raw.buyer?.slice(0, 255)
-    const key = postingKey(title, buyer)
+    const key = postingKey(title, buyer, raw.url)
 
     try {
       const knownId = key ? idByKey.get(key) : undefined
       if (knownId) {
-        // Already have this posting under another URL: refresh it, keep its status
-        await prisma.opportunity.update({
-          where: { id: knownId },
-          data: {
-            summary: raw.summary?.slice(0, 2000),
-            closeAt: raw.closeAt,
-            matchScore: score,
-            tags: JSON.stringify(tags),
-          },
-        })
+        // Already have this posting under another URL: refresh it, keep its status, and
+        // take the newest link, since boards retire old ones (Adzuna answers 410 Gone).
+        const data = {
+          summary: raw.summary?.slice(0, 2000),
+          closeAt: raw.closeAt,
+          matchScore: score,
+          tags: JSON.stringify(tags),
+        }
+        try {
+          await prisma.opportunity.update({ where: { id: knownId }, data: { ...data, url: raw.url } })
+        } catch (error) {
+          // Another stored duplicate already holds this exact link (source + url is
+          // unique): keep the old link on this row rather than fail.
+          if ((error as { code?: string }).code !== 'P2002') throw error
+          await prisma.opportunity.update({ where: { id: knownId }, data })
+        }
         refreshed++
         itemCount++
         continue
