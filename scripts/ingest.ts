@@ -44,6 +44,15 @@ async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response
   }
 }
 
+// Job boards re-issue the same posting under a new URL: Jooble changes the tracking
+// query string, and sometimes the job id, every day. With (source, url) as the only
+// identity, one posting came back as a fresh "new" row daily, and a posting Billy had
+// dismissed reappeared. Source + title + employer identifies a posting as well. With
+// no employer a title alone ("Payroll Processor") is too generic to merge on: null.
+const normalize = (text?: string | null) => (text ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+const postingKey = (title: string, buyer?: string | null) =>
+  normalize(buyer) ? `${normalize(title)}|${normalize(buyer)}` : null
+
 // Error messages end up in SourceRun.errors, shown on /ops, and in the cron log. Node
 // can quote the request URL in them ("Failed to parse URL from ...app_key=..."), and the
 // API keys travel in those URLs, so every message is scrubbed of the key values.
@@ -387,7 +396,22 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
   console.log(`  Found ${rawOpportunities.length} raw opportunities`)
 
   let itemCount = 0
+  let refreshed = 0
   let skippedLowScore = 0
+
+  const known = await prisma.opportunity.findMany({
+    where: { source: source.name },
+    select: { id: true, title: true, buyer: true, status: true },
+  })
+  // Where duplicates already exist, attach to the row Billy acted on, so his status sticks
+  const idByKey = new Map<string, string>()
+  const actedOn = new Set<string>()
+  for (const o of known) {
+    const key = postingKey(o.title, o.buyer)
+    if (!key || actedOn.has(key)) continue
+    idByKey.set(key, o.id)
+    if (o.status !== 'new') actedOn.add(key)
+  }
 
   for (const raw of rawOpportunities) {
     if (!raw.url) continue
@@ -401,8 +425,29 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
       continue
     }
 
+    const title = raw.title.slice(0, 500) // Truncate long titles
+    const buyer = raw.buyer?.slice(0, 255)
+    const key = postingKey(title, buyer)
+
     try {
-      await prisma.opportunity.upsert({
+      const knownId = key ? idByKey.get(key) : undefined
+      if (knownId) {
+        // Already have this posting under another URL: refresh it, keep its status
+        await prisma.opportunity.update({
+          where: { id: knownId },
+          data: {
+            summary: raw.summary?.slice(0, 2000),
+            closeAt: raw.closeAt,
+            matchScore: score,
+            tags: JSON.stringify(tags),
+          },
+        })
+        refreshed++
+        itemCount++
+        continue
+      }
+
+      const saved = await prisma.opportunity.upsert({
         where: {
           source_url: {
             source: source.name,
@@ -410,8 +455,8 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
           },
         },
         create: {
-          title: raw.title.slice(0, 500), // Truncate long titles
-          buyer: raw.buyer?.slice(0, 255),
+          title,
+          buyer,
           source: source.name,
           url: raw.url,
           summary: raw.summary?.slice(0, 2000),
@@ -422,21 +467,24 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
           status: 'new',
         },
         update: {
-          title: raw.title.slice(0, 500),
-          buyer: raw.buyer?.slice(0, 255),
+          title,
+          buyer,
           summary: raw.summary?.slice(0, 2000),
           closeAt: raw.closeAt,
           matchScore: score,
           tags: JSON.stringify(tags),
         },
       })
+      if (key && !idByKey.has(key)) idByKey.set(key, saved.id)
       itemCount++
     } catch (error) {
       errors.push(`DB error: ${errorText(error)}`)
     }
   }
 
-  console.log(`  Saved ${itemCount} relevant opportunities (skipped ${skippedLowScore} low-score)`)
+  console.log(
+    `  Saved ${itemCount} relevant opportunities, ${refreshed} of them matched to a posting already stored under another URL (skipped ${skippedLowScore} low-score)`
+  )
 
   return { itemCount, errors }
 }
