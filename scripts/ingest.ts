@@ -44,7 +44,24 @@ async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response
   }
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+// Error messages end up in SourceRun.errors, shown on /ops, and in the cron log. Node
+// can quote the request URL in them ("Failed to parse URL from ...app_key=..."), and the
+// API keys travel in those URLs, so every message is scrubbed of the key values.
+const SECRET_ENV = ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY', 'JOOBLE_API_KEY', 'CAREERJET_AFFID']
+
+function redact(text: string): string {
+  let out = text
+  for (const name of SECRET_ENV) {
+    const value = process.env[name]
+    if (!value) continue
+    for (const form of new Set([value, encodeURIComponent(value)])) {
+      out = out.split(form).join(`[${name}]`)
+    }
+  }
+  return out
+}
+
+const errorText = (error: unknown) => redact(error instanceof Error ? error.message : String(error))
 
 interface RawOpportunity {
   title: string
@@ -130,7 +147,7 @@ async function fetchRSS(source: RSSSource): Promise<RawOpportunity[]> {
       buyer: item.creator || undefined,
     }))
   } catch (error) {
-    console.error(`RSS fetch error for ${source.name}:`, error)
+    console.error(`RSS fetch error for ${source.name}: ${errorText(error)}`)
     throw error
   }
 }
@@ -148,7 +165,7 @@ async function fetchAdzuna(source: AdzunaSource, errors: string[]): Promise<RawO
 
   for (const searchQuery of source.searches) {
     try {
-      const url = `https://api.adzuna.com/v1/api/jobs/${source.country}/search/1?app_id=${appId}&app_key=${appKey}&results_per_page=50&what=${encodeURIComponent(searchQuery)}&content-type=application/json`
+      const url = `https://api.adzuna.com/v1/api/jobs/${source.country}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=50&what=${encodeURIComponent(searchQuery)}&content-type=application/json`
 
       const response = await fetchWithRetry(url, {
         headers: {
@@ -210,7 +227,7 @@ async function fetchJooble(source: JoobleSource, errors: string[]): Promise<RawO
 
   for (const search of source.searches) {
     try {
-      const response = await fetchWithRetry(`https://jooble.org/api/${apiKey}`, {
+      const response = await fetchWithRetry(`https://jooble.org/api/${encodeURIComponent(apiKey)}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -415,7 +432,7 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
       })
       itemCount++
     } catch (error) {
-      errors.push(`DB error: ${error instanceof Error ? error.message : String(error)}`)
+      errors.push(`DB error: ${errorText(error)}`)
     }
   }
 
@@ -472,6 +489,6 @@ async function runIngestion() {
 
 // Run if called directly
 runIngestion().catch((error) => {
-  console.error('Ingestion failed:', error)
+  console.error(`Ingestion failed: ${errorText(error)}`)
   process.exit(1)
 })
