@@ -23,6 +23,46 @@ const prisma = new PrismaClient()
 const parser = new Parser()
 const limit = pLimit(RATE_LIMIT.concurrency)
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Job APIs (Adzuna especially) answer 429 and 503 in bursts. Retry those, and
+// network failures, before giving up on a query.
+const RETRY_STATUSES = new Set([429, 500, 502, 503, 504])
+const RETRY_DELAYS_MS = [3000, 10000]
+
+async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, init)
+      if (!RETRY_STATUSES.has(response.status) || attempt >= RETRY_DELAYS_MS.length) {
+        return response
+      }
+    } catch (error) {
+      if (attempt >= RETRY_DELAYS_MS.length) throw error
+    }
+    await sleep(RETRY_DELAYS_MS[attempt])
+  }
+}
+
+// Error messages end up in SourceRun.errors, shown on /ops, and in the cron log. Node
+// can quote the request URL in them ("Failed to parse URL from ...app_key=..."), and the
+// API keys travel in those URLs, so every message is scrubbed of the key values.
+const SECRET_ENV = ['ADZUNA_APP_ID', 'ADZUNA_APP_KEY', 'JOOBLE_API_KEY', 'CAREERJET_AFFID']
+
+function redact(text: string): string {
+  let out = text
+  for (const name of SECRET_ENV) {
+    const value = process.env[name]
+    if (!value) continue
+    for (const form of new Set([value, encodeURIComponent(value)])) {
+      out = out.split(form).join(`[${name}]`)
+    }
+  }
+  return out
+}
+
+const errorText = (error: unknown) => redact(error instanceof Error ? error.message : String(error))
+
 interface RawOpportunity {
   title: string
   url: string
@@ -107,13 +147,13 @@ async function fetchRSS(source: RSSSource): Promise<RawOpportunity[]> {
       buyer: item.creator || undefined,
     }))
   } catch (error) {
-    console.error(`RSS fetch error for ${source.name}:`, error)
+    console.error(`RSS fetch error for ${source.name}: ${errorText(error)}`)
     throw error
   }
 }
 
 // Adzuna API Connector
-async function fetchAdzuna(source: AdzunaSource): Promise<RawOpportunity[]> {
+async function fetchAdzuna(source: AdzunaSource, errors: string[]): Promise<RawOpportunity[]> {
   const appId = process.env.ADZUNA_APP_ID
   const appKey = process.env.ADZUNA_APP_KEY
 
@@ -125,16 +165,18 @@ async function fetchAdzuna(source: AdzunaSource): Promise<RawOpportunity[]> {
 
   for (const searchQuery of source.searches) {
     try {
-      const url = `https://api.adzuna.com/v1/api/jobs/${source.country}/search/1?app_id=${appId}&app_key=${appKey}&results_per_page=50&what=${encodeURIComponent(searchQuery)}&content-type=application/json`
+      const url = `https://api.adzuna.com/v1/api/jobs/${source.country}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=50&what=${encodeURIComponent(searchQuery)}&content-type=application/json`
 
-      const response = await fetch(url, {
+      const response = await fetchWithRetry(url, {
         headers: {
           'Accept': 'application/json',
         },
       })
 
       if (!response.ok) {
-        console.error(`Adzuna API error for "${searchQuery}": HTTP ${response.status}`)
+        const message = `Adzuna "${searchQuery}": HTTP ${response.status}`
+        console.error(message)
+        errors.push(message)
         continue
       }
 
@@ -160,11 +202,13 @@ async function fetchAdzuna(source: AdzunaSource): Promise<RawOpportunity[]> {
           })
         }
       }
-
-      // Rate limit between searches
-      await new Promise(resolve => setTimeout(resolve, 500))
     } catch (error) {
-      console.error(`Adzuna search error for "${searchQuery}":`, error)
+      const message = `Adzuna "${searchQuery}": ${errorText(error)}`
+      console.error(message)
+      errors.push(message)
+    } finally {
+      // Pause between searches, including after a failed one
+      await sleep(RATE_LIMIT.searchDelayMs)
     }
   }
 
@@ -172,7 +216,7 @@ async function fetchAdzuna(source: AdzunaSource): Promise<RawOpportunity[]> {
 }
 
 // Jooble API Connector
-async function fetchJooble(source: JoobleSource): Promise<RawOpportunity[]> {
+async function fetchJooble(source: JoobleSource, errors: string[]): Promise<RawOpportunity[]> {
   const apiKey = process.env.JOOBLE_API_KEY
 
   if (!apiKey) {
@@ -183,7 +227,7 @@ async function fetchJooble(source: JoobleSource): Promise<RawOpportunity[]> {
 
   for (const search of source.searches) {
     try {
-      const response = await fetch(`https://jooble.org/api/${apiKey}`, {
+      const response = await fetchWithRetry(`https://jooble.org/api/${encodeURIComponent(apiKey)}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -196,7 +240,9 @@ async function fetchJooble(source: JoobleSource): Promise<RawOpportunity[]> {
       })
 
       if (!response.ok) {
-        console.error(`Jooble API error for "${search.keywords}": HTTP ${response.status}`)
+        const message = `Jooble "${search.keywords}": HTTP ${response.status}`
+        console.error(message)
+        errors.push(message)
         continue
       }
 
@@ -221,11 +267,13 @@ async function fetchJooble(source: JoobleSource): Promise<RawOpportunity[]> {
           })
         }
       }
-
-      // Rate limit between searches
-      await new Promise(resolve => setTimeout(resolve, 500))
     } catch (error) {
-      console.error(`Jooble search error for "${search.keywords}":`, error)
+      const message = `Jooble "${search.keywords}": ${errorText(error)}`
+      console.error(message)
+      errors.push(message)
+    } finally {
+      // Pause between searches, including after a failed one
+      await sleep(RATE_LIMIT.searchDelayMs)
     }
   }
 
@@ -233,7 +281,7 @@ async function fetchJooble(source: JoobleSource): Promise<RawOpportunity[]> {
 }
 
 // Careerjet API Connector
-async function fetchCareerjet(source: CareerjetSource): Promise<RawOpportunity[]> {
+async function fetchCareerjet(source: CareerjetSource, errors: string[]): Promise<RawOpportunity[]> {
   const affid = process.env.CAREERJET_AFFID || 'e8dde25e692cf0c12c55e7781356c73a' // Default demo affid
 
   const opportunities: RawOpportunity[] = []
@@ -261,7 +309,7 @@ async function fetchCareerjet(source: CareerjetSource): Promise<RawOpportunity[]
 
       const url = `https://public.api.careerjet.net/search?${params.toString()}&locale_code=${source.locale}`
 
-      const response = await fetch(url, {
+      const response = await fetchWithRetry(url, {
         headers: {
           'Accept': 'application/json',
           'User-Agent': 'BilcoWorks-OpportunityFinder/1.0',
@@ -269,7 +317,9 @@ async function fetchCareerjet(source: CareerjetSource): Promise<RawOpportunity[]
       })
 
       if (!response.ok) {
-        console.error(`Careerjet API error for "${search.keywords}": HTTP ${response.status}`)
+        const message = `Careerjet "${search.keywords}": HTTP ${response.status}`
+        console.error(message)
+        errors.push(message)
         continue
       }
 
@@ -296,11 +346,13 @@ async function fetchCareerjet(source: CareerjetSource): Promise<RawOpportunity[]
           })
         }
       }
-
-      // Rate limit between searches
-      await new Promise(resolve => setTimeout(resolve, 500))
     } catch (error) {
-      console.error(`Careerjet search error for "${search.keywords}":`, error)
+      const message = `Careerjet "${search.keywords}": ${errorText(error)}`
+      console.error(message)
+      errors.push(message)
+    } finally {
+      // Pause between searches, including after a failed one
+      await sleep(RATE_LIMIT.searchDelayMs)
     }
   }
 
@@ -318,17 +370,17 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
         rawOpportunities = await fetchRSS(source)
         break
       case 'adzuna':
-        rawOpportunities = await fetchAdzuna(source)
+        rawOpportunities = await fetchAdzuna(source, errors)
         break
       case 'jooble':
-        rawOpportunities = await fetchJooble(source)
+        rawOpportunities = await fetchJooble(source, errors)
         break
       case 'careerjet':
-        rawOpportunities = await fetchCareerjet(source)
+        rawOpportunities = await fetchCareerjet(source, errors)
         break
     }
   } catch (error) {
-    errors.push(`Fetch error: ${error instanceof Error ? error.message : String(error)}`)
+    errors.push(`Fetch error: ${errorText(error)}`)
     return { itemCount: 0, errors }
   }
 
@@ -380,7 +432,7 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
       })
       itemCount++
     } catch (error) {
-      errors.push(`DB error: ${error instanceof Error ? error.message : String(error)}`)
+      errors.push(`DB error: ${errorText(error)}`)
     }
   }
 
@@ -437,6 +489,6 @@ async function runIngestion() {
 
 // Run if called directly
 runIngestion().catch((error) => {
-  console.error('Ingestion failed:', error)
+  console.error(`Ingestion failed: ${errorText(error)}`)
   process.exit(1)
 })
