@@ -18,6 +18,7 @@ import {
   BOOSTS,
   RATE_LIMIT,
 } from './sources.config'
+import { postingKey } from './posting-key'
 
 const prisma = new PrismaClient()
 const parser = new Parser()
@@ -387,7 +388,22 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
   console.log(`  Found ${rawOpportunities.length} raw opportunities`)
 
   let itemCount = 0
+  let refreshed = 0
   let skippedLowScore = 0
+
+  const known = await prisma.opportunity.findMany({
+    where: { source: source.name },
+    select: { id: true, title: true, buyer: true, url: true, status: true },
+  })
+  // Where duplicates already exist, attach to the row Billy acted on, so his status sticks
+  const idByKey = new Map<string, string>()
+  const actedOn = new Set<string>()
+  for (const o of known) {
+    const key = postingKey(o.title, o.buyer, o.url)
+    if (!key || actedOn.has(key)) continue
+    idByKey.set(key, o.id)
+    if (o.status !== 'new') actedOn.add(key)
+  }
 
   for (const raw of rawOpportunities) {
     if (!raw.url) continue
@@ -401,8 +417,35 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
       continue
     }
 
+    const title = raw.title.slice(0, 500) // Truncate long titles
+    const buyer = raw.buyer?.slice(0, 255)
+    const key = postingKey(title, buyer, raw.url)
+
     try {
-      await prisma.opportunity.upsert({
+      const knownId = key ? idByKey.get(key) : undefined
+      if (knownId) {
+        // Already have this posting under another URL: refresh it, keep its status, and
+        // take the newest link, since boards retire old ones (Adzuna answers 410 Gone).
+        const data = {
+          summary: raw.summary?.slice(0, 2000),
+          closeAt: raw.closeAt,
+          matchScore: score,
+          tags: JSON.stringify(tags),
+        }
+        try {
+          await prisma.opportunity.update({ where: { id: knownId }, data: { ...data, url: raw.url } })
+        } catch (error) {
+          // Another stored duplicate already holds this exact link (source + url is
+          // unique): keep the old link on this row rather than fail.
+          if ((error as { code?: string }).code !== 'P2002') throw error
+          await prisma.opportunity.update({ where: { id: knownId }, data })
+        }
+        refreshed++
+        itemCount++
+        continue
+      }
+
+      const saved = await prisma.opportunity.upsert({
         where: {
           source_url: {
             source: source.name,
@@ -410,8 +453,8 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
           },
         },
         create: {
-          title: raw.title.slice(0, 500), // Truncate long titles
-          buyer: raw.buyer?.slice(0, 255),
+          title,
+          buyer,
           source: source.name,
           url: raw.url,
           summary: raw.summary?.slice(0, 2000),
@@ -422,21 +465,24 @@ async function processSource(source: Source): Promise<{ itemCount: number; error
           status: 'new',
         },
         update: {
-          title: raw.title.slice(0, 500),
-          buyer: raw.buyer?.slice(0, 255),
+          title,
+          buyer,
           summary: raw.summary?.slice(0, 2000),
           closeAt: raw.closeAt,
           matchScore: score,
           tags: JSON.stringify(tags),
         },
       })
+      if (key && !idByKey.has(key)) idByKey.set(key, saved.id)
       itemCount++
     } catch (error) {
       errors.push(`DB error: ${errorText(error)}`)
     }
   }
 
-  console.log(`  Saved ${itemCount} relevant opportunities (skipped ${skippedLowScore} low-score)`)
+  console.log(
+    `  Saved ${itemCount} relevant opportunities, ${refreshed} of them matched to a posting already stored under another URL (skipped ${skippedLowScore} low-score)`
+  )
 
   return { itemCount, errors }
 }

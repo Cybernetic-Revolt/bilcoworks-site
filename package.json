@@ -9,6 +9,7 @@
     "lint": "next lint",
     "ingest": "npx ts-node --transpile-only --project scripts/tsconfig.json scripts/ingest.ts",
     "seed": "npx ts-node --transpile-only --project scripts/tsconfig.json scripts/seed.ts",
+    "dedupe": "npx ts-node --transpile-only --project scripts/tsconfig.json scripts/dedupe-opportunities.ts",
     "db:migrate": "npx prisma migrate dev",
     "db:studio": "npx prisma studio",
     "db:push": "npx prisma db push"
