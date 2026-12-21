@@ -136,4 +136,5 @@ export const RATE_LIMIT = {
   concurrency: 1,
   delayMs: 2000, // 2 second delay between sources
   searchDelayMs: 1000, // delay between searches within an API source
+  secondPassDelayMs: 60000, // wait before retrying an API source's failed searches
 }

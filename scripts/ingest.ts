@@ -164,7 +164,8 @@ async function fetchAdzuna(source: AdzunaSource, errors: string[]): Promise<RawO
 
   const opportunities: RawOpportunity[] = []
 
-  for (const searchQuery of source.searches) {
+  // One search; returns an error message, or null when it succeeded.
+  const runSearch = async (searchQuery: string): Promise<string | null> => {
     try {
       const url = `https://api.adzuna.com/v1/api/jobs/${source.country}/search/1?app_id=${encodeURIComponent(appId)}&app_key=${encodeURIComponent(appKey)}&results_per_page=50&what=${encodeURIComponent(searchQuery)}&content-type=application/json`
 
@@ -175,10 +176,7 @@ async function fetchAdzuna(source: AdzunaSource, errors: string[]): Promise<RawO
       })
 
       if (!response.ok) {
-        const message = `Adzuna "${searchQuery}": HTTP ${response.status}`
-        console.error(message)
-        errors.push(message)
-        continue
+        return `Adzuna "${searchQuery}": HTTP ${response.status}`
       }
 
       const data = await response.json() as {
@@ -203,14 +201,41 @@ async function fetchAdzuna(source: AdzunaSource, errors: string[]): Promise<RawO
           })
         }
       }
+      return null
     } catch (error) {
-      const message = `Adzuna "${searchQuery}": ${errorText(error)}`
-      console.error(message)
-      errors.push(message)
+      return `Adzuna "${searchQuery}": ${errorText(error)}`
     } finally {
       // Pause between searches, including after a failed one
       await sleep(RATE_LIMIT.searchDelayMs)
     }
+  }
+
+  // During the 06:00 UTC run Adzuna answers 503 to some searches, at any position in
+  // the list, for longer than the per-request retries wait. Searches that fail get one
+  // more try at the end of the pass. Only a search that fails both times is recorded as
+  // an error.
+  const failed: string[] = []
+  for (const searchQuery of source.searches) {
+    const message = await runSearch(searchQuery)
+    if (message) {
+      console.error(`${message} (will try again at the end of the pass)`)
+      failed.push(searchQuery)
+    }
+  }
+
+  if (failed.length > 0) {
+    await sleep(RATE_LIMIT.secondPassDelayMs)
+    let recovered = 0
+    for (const searchQuery of failed) {
+      const message = await runSearch(searchQuery)
+      if (message) {
+        console.error(message)
+        errors.push(message)
+      } else {
+        recovered++
+      }
+    }
+    console.log(`  Adzuna second pass: ${recovered} of ${failed.length} failed searches recovered`)
   }
 
   return opportunities
