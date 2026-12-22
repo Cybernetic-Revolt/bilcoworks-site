@@ -98,9 +98,6 @@ export const metadata: Metadata = {
       'Enterprise HRIS implementation, stabilization, and integration consulting.',
     images: ['/og-image.png'],
   },
-  alternates: {
-    canonical: 'https://bilcoworks.com',
-  },
   icons: {
     icon: { url: '/favicon.svg', type: 'image/svg+xml' },
     apple: '/favicon.svg',

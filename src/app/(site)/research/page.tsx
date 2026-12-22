@@ -10,7 +10,7 @@ import {
 } from "@/components/Section";
 
 export const metadata: Metadata = {
-  title: "Quantum Benchmarking | NISQ Noise Models | Bilco Works",
+  title: { absolute: "Quantum Benchmarking | NISQ Noise Models | Bilco Works" },
   description:
     "Longitudinal benchmarking and noise-model validation on IBM Quantum hardware: can learned noise models beat calibration models - and keep that edge when predicting future hardware?",
   alternates: { canonical: "https://bilcoworks.com/research" },

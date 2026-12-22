@@ -8,7 +8,7 @@ import Reveal from '@/components/Reveal'
 import { Chapter, SectionHead, TileGrid } from '@/components/Section'
 
 export const metadata: Metadata = {
-  title: 'AI Engineering | Voice Agents & Applied ML | Bilco Works',
+  title: { absolute: 'AI Engineering | Voice Agents & Applied ML | Bilco Works' },
   description:
     'AI systems that do real work: TwoRing, our 24/7 AI receptionist, a self-hosted voice engine, and machine learning proven under competition pressure. A practitioner verifies every result.',
   alternates: { canonical: 'https://bilcoworks.com/ai' },

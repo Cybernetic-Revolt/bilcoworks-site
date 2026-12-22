@@ -4,7 +4,7 @@ import PageHero from '@/components/PageHero'
 import Reveal from '@/components/Reveal'
 
 export const metadata: Metadata = {
-  title: 'Contact | Bilco Works',
+  title: { absolute: 'Contact | Bilco Works' },
   description:
     'Contact Bilco Works about HR systems consulting, AI engineering, research, or infrastructure. One business day response with honest assessment.',
   alternates: { canonical: 'https://bilcoworks.com/contact' },
