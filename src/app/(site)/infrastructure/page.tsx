@@ -10,7 +10,7 @@ import {
 } from "@/components/Section";
 
 export const metadata: Metadata = {
-  title: "Servers & Infrastructure | Self-Hosted Production | Bilco Works",
+  title: { absolute: "Servers & Infrastructure | Self-Hosted Production | Bilco Works" },
   description:
     "Virtualization, local AI inference, provider failover, monitoring, and tested restores — on hardware we rack and operate ourselves. The standard we recommend is the standard we run.",
   alternates: { canonical: "https://bilcoworks.com/infrastructure" },

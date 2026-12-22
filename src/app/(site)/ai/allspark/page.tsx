@@ -4,7 +4,7 @@ import PageHero from '@/components/PageHero'
 import { Chapter, Narrative, SectionHead, TileGrid } from '@/components/Section'
 
 export const metadata: Metadata = {
-  title: 'AllSpark | Algorithmic Trading Systems | Bilco Works',
+  title: { absolute: 'AllSpark | Algorithmic Trading Systems | Bilco Works' },
   description:
     'An autonomous algorithmic trading platform: ML signal generation behind hard risk gates, live market data, and monitoring that assumes things go wrong.',
   alternates: { canonical: 'https://bilcoworks.com/ai/allspark' },

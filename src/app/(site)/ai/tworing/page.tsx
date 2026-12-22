@@ -4,7 +4,7 @@ import PageHero from '@/components/PageHero'
 import { Chapter, Narrative, SectionHead, TileGrid } from '@/components/Section'
 
 export const metadata: Metadata = {
-  title: 'TwoRing & Switchboard | Voice AI | Bilco Works',
+  title: { absolute: 'TwoRing & Switchboard | Voice AI | Bilco Works' },
   description:
     'TwoRing is a 24/7 AI receptionist for trade businesses. Switchboard is the self-hosted voice engine we are building underneath it: LiveKit, provider failover, and full call recording.',
   alternates: { canonical: 'https://bilcoworks.com/ai/tworing' },

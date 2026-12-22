@@ -8,7 +8,7 @@ import { bestScore } from '@/content/knee'
 import Reveal from '@/components/Reveal'
 
 export const metadata: Metadata = {
-  title: 'HRIS Consulting, AI Engineering & Quantum Research | Bilco Works',
+  title: { absolute: 'HRIS Consulting, AI Engineering & Quantum Research | Bilco Works' },
   description:
     'Bilco Works solves hard problems on four fronts: enterprise HR and payroll systems, AI engineering, quantum research, and self-hosted infrastructure. Calgary-based, working globally.',
   alternates: { canonical: 'https://bilcoworks.com' },

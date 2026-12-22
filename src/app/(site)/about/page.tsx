@@ -6,7 +6,7 @@ import Reveal from '@/components/Reveal'
 import { Chapter, SectionHead, TileGrid } from '@/components/Section'
 
 export const metadata: Metadata = {
-  title: 'About Bilco Works',
+  title: { absolute: 'About Bilco Works' },
   description:
     'A small, senior, remote-first consultancy in Calgary. Why we exist, what we believe, and how a handful of experienced practitioners covers enterprise scope.',
   alternates: { canonical: 'https://bilcoworks.com/about' },

@@ -13,7 +13,7 @@ import {
 import { Chapter, Narrative, SectionHead, TileGrid } from '@/components/Section'
 
 export const metadata: Metadata = {
-  title: 'The Knee Ledger | RSNA AI Challenge | Bilco Works',
+  title: { absolute: 'The Knee Ledger | RSNA AI Challenge | Bilco Works' },
   description:
     'Teaching one machine to read knee MRIs against 2,300 teams in the RSNA AI Challenge — with a rule that every claim needs a receipt and nothing ships without clearing an automated gate.',
   alternates: { canonical: 'https://bilcoworks.com/ai/knee-ledger' },
