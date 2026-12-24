@@ -119,10 +119,11 @@ bilcoworks-site/
 # Install dependencies
 npm install
 
-# Set up environment variables
-cp .env.example .env.local
+# Set up the local database URL for Prisma and Next.js
+cp -n .env.example .env
 
-# Initialize database
+# Initialize the local SQLite database
+touch prisma/dev.db
 npx prisma db push
 
 # Run development server
@@ -131,12 +132,13 @@ npm run dev
 
 ## Environment Variables
 
+The Prisma CLI reads `.env` from the project root. The example points to `prisma/dev.db` because SQLite paths are relative to `prisma/schema.prisma`.
+
+Put optional settings in `.env.local`. The ingestion scripts load that file directly.
+
 ```env
 # Analytics
 NEXT_PUBLIC_GA_MEASUREMENT_ID=G-XXXXXXXXXX
-
-# Database
-DATABASE_URL="file:./prisma/dev.db"
 
 # Ops Dashboard Auth
 BASIC_AUTH_USER=your_username
